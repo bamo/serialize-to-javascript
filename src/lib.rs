@@ -257,7 +257,7 @@ mod tests {
             let reviver = if freeze { FREEZE_REVIVER } else { "" };
             assert_eq!(
                 Serialized::new(raw, &options).into_string(),
-                format!("JSON.parse('{escaped}'{reviver})")
+                format!("JSON.parse('{}'{})", escaped, reviver)
             );
         }
         Ok(())
