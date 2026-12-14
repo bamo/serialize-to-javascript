@@ -188,8 +188,7 @@ fn estimated_capacity(json: &RawValue, options: &Options) -> usize {
 /// Transforms & escapes a JSON String to `JSON.parse('{json}')`
 ///
 /// Single quotes chosen because double quotes are already used in JSON. With single quotes, we only
-/// need to escape strings that include backslashes or single quotes. If we used double quotes, then
-/// there would be no cases that a string doesn't need escaping.
+/// need to escape backslashes, single quotes and JavaScript line terminators.
 ///
 /// # Safety
 ///
@@ -210,12 +209,20 @@ fn escape_json_parse(json: &RawValue, options: &Options) -> Serialized {
     let mut buf = String::with_capacity(capacity);
     buf.push_str("JSON.parse('");
 
-    // insert a backslash before any backslash or single quote characters to escape them
     let mut last = 0;
-    for (idx, _) in json.match_indices(|c| c == '\\' || c == '\'') {
+    for (idx, ch) in json.char_indices() {
+        let escape = match ch {
+            '\\' => r"\\",
+            '\'' => r"\'",
+            '\r' => r"\r",
+            '\n' => r"\n",
+            '\u{2028}' => r"\u2028",
+            '\u{2029}' => r"\u2029",
+            _ => continue,
+        };
         buf.push_str(&json[last..idx]);
-        buf.push('\\');
-        last = idx;
+        buf.push_str(escape);
+        last = idx + ch.len_utf8();
     }
 
     // finish appending the trailing json characters that don't need escaping
@@ -234,4 +241,25 @@ fn escape_json_parse(json: &RawValue, options: &Options) -> Serialized {
     buf.push(')');
 
     Serialized(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_json_whitespace_and_unicode_in_a_callback() -> Result<()> {
+        let raw: &RawValue =
+            serde_json::from_str("{\r\n\t\"page\":\"one\u{2028}two\u{2029}end's\\\\tail\"\n}")?;
+        let escaped = r#"{\r\n	"page":"one\u2028two\u2029end\'s\\\\tail"\n}"#;
+        for freeze in [false, true] {
+            let options = Options { freeze, buf: 0 };
+            let reviver = if freeze { FREEZE_REVIVER } else { "" };
+            assert_eq!(
+                Serialized::new(raw, &options).into_string(),
+                format!("JSON.parse('{escaped}'{reviver})")
+            );
+        }
+        Ok(())
+    }
 }
