@@ -74,13 +74,10 @@ pub fn derive_template(item: TokenStream) -> TokenStream {
                         };
 
                         replacements.append_all(quote!(
-                            let template = {
+                            (#templated_field_name, {
                                 #data
-                                template.replace(
-                                    #templated_field_name,
-                                    &data
-                                )
-                            };
+                                data
+                            }),
                         ));
                     }
                     None => {
@@ -97,9 +94,24 @@ pub fn derive_template(item: TokenStream) -> TokenStream {
                 impl #impl_generics ::serialize_to_javascript::private::Sealed for #name #ty_generics {}
                 impl #impl_generics ::serialize_to_javascript::Template for #name #ty_generics {
                     fn render(&self, template: &str, options: &::serialize_to_javascript::Options) -> ::serialize_to_javascript::Result<::serialize_to_javascript::Serialized> {
-                        #replacements
+                        let fields: &[(&str, String)] = &[#replacements];
+                        let mut rest = template;
+                        let mut output = String::with_capacity(template.len());
+                        // Only search the original template. Inserted field values are final.
+                        while let Some(start) = rest.find("__") {
+                            output.push_str(&rest[..start]);
+                            rest = &rest[start..];
+                            if let Some((name, value)) = fields.iter().find(|(name, _)| rest.starts_with(name)) {
+                                output.push_str(value);
+                                rest = &rest[name.len()..];
+                            } else {
+                                output.push('_');
+                                rest = &rest[1..];
+                            }
+                        }
+                        output.push_str(rest);
                         Ok(unsafe {
-                            ::serialize_to_javascript::Serialized::from_string_unchecked(template.into())
+                            ::serialize_to_javascript::Serialized::from_string_unchecked(output)
                         })
                     }
                 }
